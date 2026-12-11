@@ -1,0 +1,15 @@
+name = "christmas-wishlist"
+main = "worker.js"
+compatibility_date = "2026-12-11"
+workers_dev = true
+keep_vars = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api", "/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "christmas-wishlist"
+database_id = "74803620-1b06-4a8c-b625-b73968c49502"
