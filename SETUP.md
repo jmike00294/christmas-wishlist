@@ -1,0 +1,11 @@
+# Deploy for free with Cloudflare Pages and D1
+
+Cloudflare Pages hosts the frontend and Pages Functions host the API. GitHub stores code, not personal data. No paid domain is needed. Stay on the free Workers and D1 plans. Do not enable paid plans or add payment methods solely for this project.
+
+1. Sign in at https://dash.cloudflare.com/ and create a D1 database called christmas-wishlist under Storage & databases > D1. Open its console and execute both CREATE TABLE statements in schema.sql. 
+2. In Workers & Pages, create a **Pages** project (not a Worker) using Connect to Git, authorize GitHub and select jmike00294/christmas-wishlist. Project name: christmas-wishlist (or an available variant). Production branch: main. Framework preset: None. Build command: leave blank. Build output directory: public. Root directory: repository root. Deploy.
+3. In the Pages project's Settings > Bindings, add a D1 database binding named DB, selecting your database. In Settings > Variables and Secrets, add encrypted secrets ADMIN_KEY and FAMILY_KEY. Generate two different random passwords (at least 32 random characters each) in a password manager. Do not commit or send them in chat. Apply to Production. Redeploy after changing bindings or secrets. Avoid using real production data in previews.
+4. Your admin page is https://YOUR-PROJECT.pages.dev/admin/ . Sign in with ADMIN_KEY, add a gift, and use Copy family link. The family link contains FAMILY_KEY in a URL fragment; anyone with this link can see the list and buyer names and mark items purchased. Keep it private. No GitHub account needed for guests.
+5. Test using a dummy gift and a private browser window. Verify the gift appears, claim it, try claiming again from a second browser (should fail), undo in the first browser, and delete the dummy item from admin. The owner page intentionally does not display claims. Claims are self-reported, not verified purchases. Only the browser storing a claim receipt can undo it; a lost receipt requires removing the claim in the D1 console. Rotate FAMILY_KEY and redeploy if the link leaks.
+
+Manual prices and optional HTTPS image links are supported; no automated scraping. Free tiers are subject to provider limits. No live deployment has been configured by this repository alone. GitHub Pages is not needed with this same-origin Cloudflare design.
