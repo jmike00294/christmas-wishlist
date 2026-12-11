@@ -21,7 +21,7 @@ function imageURL(raw, base) {
     return u ? u.href : null;
   } catch { return null; }
 }
-export async function preview(raw) {
+export async function preview(raw, {priceOnly=false}={}) {
   let u = allowed(raw);
   const result=(image_url,message,reason,source,price_cents=null)=>({image_url,message,reason,source,price_cents});
   if(!u)return result(null,"Enter a public HTTPS product link. Local or private addresses are not supported.","unsupported");
@@ -44,6 +44,7 @@ export async function preview(raw) {
     stage="parse";
     let best=null,rank=0,source="",ld="",ldTotal=0,structuredImage=null,priceMeta=Object.create(null),structuredPrices=[];
     function choose(raw,score,kind){
+      if(priceOnly)return;
       const v=imageURL(raw,u.href);
       if(v&&score>rank){best=v;rank=score;source=kind;}
     }
@@ -64,7 +65,7 @@ export async function preview(raw) {
       .on("link[rel='image_src']",{element(e){choose(e.getAttribute("href"),65,"image_src")}})
       .on('script[type="application/ld+json"]',{element(){ld=""},text(t){
         if(ld.length<80000&&ldTotal<120000)ld+=t.text;
-        if(t.lastInTextNode&&ld){ldTotal+=ld.length;try{const parsed=JSON.parse(ld);const p=structuredPrice(parsed);if(p!==null)structuredPrices.push(p);const v=productImage(parsed);if(v){structuredImage=v;choose(v,85,"Product JSON-LD")}}catch{}ld=""}
+        if(t.lastInTextNode&&ld){ldTotal+=ld.length;try{const parsed=JSON.parse(ld);const p=structuredPrice(parsed);if(p!==null)structuredPrices.push(p);const v=priceOnly?null:productImage(parsed);if(v){structuredImage=v;choose(v,85,"Product JSON-LD")}}catch{}ld=""}
       }})
       .on("img",{element(e){
         const id=e.getAttribute("id")||"",itemprop=e.getAttribute("itemprop")||"";
@@ -78,7 +79,7 @@ export async function preview(raw) {
     try{
       while(true){
         const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;
-        if(bytes>=1048576){await reader.cancel();break}
+        if((priceOnly&&metadataPrice(priceMeta)!==null)||bytes>=(priceOnly?393216:1048576)){await reader.cancel();break}
       }
     }catch(err){if(!best&&metadataPrice(priceMeta)===null&&!structuredPrices.length)throw err}
     finally{reader.releaseLock()}

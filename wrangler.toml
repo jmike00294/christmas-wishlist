@@ -14,3 +14,6 @@ run_worker_first = ["/api", "/api/*"]
 binding = "DB"
 database_name = "christmas-wishlist"
 database_id = "74803620-1b06-4a8c-b625-b73968c49502"
+
+[triggers]
+crons = ["*/5 * * * *"]

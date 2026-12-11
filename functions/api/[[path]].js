@@ -1,3 +1,4 @@
+import { ensurePriceChecks } from "../daily-prices.js";
 import { preview } from "../link-preview.js";
 const json=(x,status=200)=>Response.json(x,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const eq=async(a,b)=>{if(!a||!b)return false;const enc=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(a))),y=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(b)));let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0};
@@ -12,9 +13,9 @@ if(!e.DB||!e.ADMIN_KEY||!e.FAMILY_KEY||e.ADMIN_KEY===e.FAMILY_KEY)return json({e
 const p=(params.path||[]).join("/"),m=r.method,k=r.headers.get("Authorization")?.replace(/^Bearer /,"")||"";
 const isAdmin=p.startsWith("admin/");if(!await eq(k,isAdmin?e.ADMIN_KEY:e.FAMILY_KEY))return json({error:"Invalid access key."},401);
 const db=e.DB;
-if(m==="GET"&&p==="admin/items"){return json({items:(await db.prepare("SELECT * FROM gifts ORDER BY created_at DESC").all()).results})}
+if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.*,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url ORDER BY g.created_at DESC").all()).results})}
 if(m==="GET"&&p==="admin/share")return json({key:e.FAMILY_KEY});
-if(m==="GET"&&p==="items"){return json({items:(await db.prepare("SELECT g.*, c.item_id IS NOT NULL AS purchased,c.buyer_name FROM gifts g LEFT JOIN claims c ON c.item_id=g.id ORDER BY g.created_at DESC").all()).results})}
+if(m==="GET"&&p==="items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.*, c.item_id IS NOT NULL AS purchased,c.buyer_name,pc.successful_at AS price_checked_at FROM gifts g LEFT JOIN claims c ON c.item_id=g.id LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url ORDER BY g.created_at DESC").all()).results})}
 if(!["POST","PUT","DELETE"].includes(m))return json({error:"Not found"},404);
 if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin not allowed"},403);
 if(!r.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
