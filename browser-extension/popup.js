@@ -3,7 +3,7 @@ b.onclick=async()=>{b.disabled=true;status.textContent='Reading the open product
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
  if(!tab||!tab.id||!/^https:\/\//.test(tab.url||''))throw Error('Open a public HTTPS product page first.');
  const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
-   const https=x=>{try{const u=new URL(x,location.href);return u.protocol==='https:'&&!u.username&&!u.password?u.href:''}catch{return ''}};
+   const https=x=>{if(typeof x!=='string'||!x.trim())return '';try{const u=new URL(x,location.href);return u.protocol==='https:'&&!u.username&&!u.password?u.href:''}catch{return ''}};
    const meta=k=>document.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content||'';
    const product=document.querySelector('#landingImage,#imgBlkFront,[data-listing-image] img,[data-carousel-image] img,img[itemprop="image"]');
    let image=https(meta('og:image:secure_url')||meta('og:image')||meta('twitter:image')||product?.currentSrc||product?.src||'');
