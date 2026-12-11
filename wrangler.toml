@@ -2,6 +2,7 @@ name = "christmas-wishlist"
 main = "worker.js"
 compatibility_date = "2026-12-11"
 workers_dev = true
+compatibility_flags = ["global_fetch_strictly_public"]
 keep_vars = true
 
 [assets]
