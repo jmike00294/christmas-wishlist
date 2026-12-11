@@ -10,3 +10,6 @@ The existing Worker is configured by wrangler.toml, using public/ for static ass
 6. The family link grants anyone holding it access to the list and purchaser names. Keep it private. Claims are self-reported. Only the browser with the receipt can undo a claim; a lost receipt requires removal in D1. Rotate FAMILY_KEY if leaked.
 
 Manual prices and automatic thumbnails from public HTTPS product URLs are supported. The authenticated preview checks published metadata and product image elements; retailer blocks, dynamically rendered pages, or image hotlink protection may prevent a preview. In that case, right-click the product image in your browser, copy its image address, and paste it into the thumbnail field. No paid preview service is used. Free tiers are subject to limits. A successful code commit does not prove that the live deployment or database is operational.
+
+
+If a store blocks automated previews (e.g. Etsy HTTP 403), use the admin form's image upload or clipboard paste. Photos are resized to small JPEG thumbnails and saved in the existing D1 image_url column; no new table or paid storage needed. Optional browser capture instructions: browser-extension/README.md.

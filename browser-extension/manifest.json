@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Christmas Wishlist Capture",
+  "version": "1.0.0",
+  "description": "Capture a product title and image from the page you open and review it in your private wishlist.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Add to Christmas Wishlist"
+  }
+}

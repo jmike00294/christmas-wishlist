@@ -4,7 +4,8 @@ const eq=async(a,b)=>{if(!a||!b)return false;const enc=new TextEncoder();const x
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status})};
 const str=(x,max)=>typeof x==="string"?x.trim().slice(0,max):"";
 function url(x,optional=false){if(optional&&!x)return null;try{const u=new URL(x);if(u.protocol==="https:"&&u.href.length<=2000)return u.href}catch{}fail("Please use an HTTPS product or image link.");}
-function gift(b){const name=str(b.name,160);if(!name)fail("Item name is required.");const price=b.price==null||b.price===""?null:Number(b.price);if(price!==null&&(!Number.isInteger(price)||price<0||price>100000000))fail("Invalid price.");return [name,url(b.product_url),url(b.image_url,true),price,["Normal","Really want this","Nice to have"].includes(b.priority)?b.priority:"Normal",str(b.notes,1000)]}
+function imageValue(x){if(!x)return null;if(typeof x==="string"&&x.length<=180000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(x))return x;return url(x,true)}
+function gift(b){const name=str(b.name,160);if(!name)fail("Item name is required.");const price=b.price==null||b.price===""?null:Number(b.price);if(price!==null&&(!Number.isInteger(price)||price<0||price>100000000))fail("Invalid price.");return [name,url(b.product_url),imageValue(b.image_url),price,["Normal","Really want this","Nice to have"].includes(b.priority)?b.priority:"Normal",str(b.notes,1000)]}
 export async function onRequest({request:r,env:e,params}){
 try{
 if(!e.DB||!e.ADMIN_KEY||!e.FAMILY_KEY||e.ADMIN_KEY===e.FAMILY_KEY)return json({error:"Website setup is incomplete."},503);
@@ -17,7 +18,7 @@ if(m==="GET"&&p==="items"){return json({items:(await db.prepare("SELECT g.*, c.i
 if(!["POST","PUT","DELETE"].includes(m))return json({error:"Not found"},404);
 if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin not allowed"},403);
 if(!r.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
-const raw=await r.text();if(raw.length>16000)return json({error:"Request too large"},413);
+const raw=await r.text();if(raw.length>(p==="admin/items"?200000:16000))return json({error:"Request too large"},413);
 let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}if(!b||typeof b!=="object")fail("Invalid request");
 if(p==="admin/preview"&&m==="POST")return json(await preview(b.product_url));
 const id=str(b.id,80);
