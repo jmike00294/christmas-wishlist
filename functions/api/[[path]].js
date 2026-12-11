@@ -1,3 +1,4 @@
+import { preview } from "../link-preview.js";
 const json=(x,status=200)=>Response.json(x,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const eq=async(a,b)=>{if(!a||!b)return false;const enc=new TextEncoder();const x=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(a))),y=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(b)));let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0};
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status})};
@@ -18,6 +19,7 @@ if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin no
 if(!r.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
 const raw=await r.text();if(raw.length>16000)return json({error:"Request too large"},413);
 let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}if(!b||typeof b!=="object")fail("Invalid request");
+if(p==="admin/preview"&&m==="POST")return json(await preview(b.product_url));
 const id=str(b.id,80);
 if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(id,name,product_url,image_url,price,priority,notes) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),...gift(b)).run();return json({ok:true})}
 if(p==="admin/items"&&m==="PUT"){await db.prepare("UPDATE gifts SET name=?,product_url=?,image_url=?,price=?,priority=?,notes=? WHERE id=?").bind(...gift(b),id).run();return json({ok:true})}
