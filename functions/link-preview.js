@@ -1,14 +1,17 @@
-// Only fetch known public shopping sites, never forward credentials or follow unchecked redirects.
-const domains = ["amazon.com","amzn.to","a.co","walmart.com","target.com","bestbuy.com","etsy.com","ebay.com","lego.com","rei.com","backcountry.com","evo.com","neversummer.com","nidecker.com","montecwear.com","gladeoptics.com","burton.com","clew-snowboarding.com","apple.com","costco.com","homedepot.com","lowes.com","ikea.com","wayfair.com","chewy.com","petsmart.com","petco.com","barnesandnoble.com","dragonsteelbooks.com","bookshop.org","sephora.com","ulta.com","nordstrom.com","macys.com","nike.com","adidas.com","lululemon.com","shop.app","steampowered.com","gamestop.com","uncommongoods.com","kohls.com","dickssportinggoods.com","casabrews.com","jbl.com","zonli.com"];
+// Authenticated preview only. Global fetch uses public Internet routing (see wrangler.toml).
+// Reject IP literals, local names, credentials, unusual ports and self-host requests.
 function allowed(raw, base) {
+  if(typeof raw!=="string" || !raw.trim())return null;
   try {
     const u = new URL(raw, base);
-    const host = u.hostname.toLowerCase();
-    if (u.protocol !== "https:" || u.port || u.username || u.password || u.href.length > 2000) return null;
-    if (!domains.some(d => host === d || host.endsWith("." + d))) return null;
-    u.hash = "";
+    const host = u.hostname.toLowerCase().replace(/\.$/,"");
+    if(u.protocol!=="https:" || u.port || u.username || u.password || u.href.length>2000)return null;
+    if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/i.test(host))return null;
+    if(/(?:^|\.)(localhost|local|internal|lan|home|test|invalid|example|onion|arpa|corp|alt|localdomain)$/.test(host))return null;
+    if(/(?:^|\.)janspam002\.workers\.dev$/.test(host))return null;
+    u.hostname=host;u.hash="";
     return u;
-  } catch { return null; }
+  }catch{return null;}
 }
 function imageURL(raw, base) {
   if (typeof raw !== "string" || !raw.trim()) return null;
@@ -20,7 +23,7 @@ function imageURL(raw, base) {
 export async function preview(raw) {
   let u = allowed(raw);
   const result=(image_url,message,reason,source)=>({image_url,message,reason,source});
-  if(!u)return result(null,"Automatic previews are not supported for this store yet. Paste an image URL manually.","unsupported");
+  if(!u)return result(null,"Enter a public HTTPS product link. Local or private addresses are not supported.","unsupported");
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
   let stage="fetch";
   try {
@@ -30,7 +33,7 @@ export async function preview(raw) {
       if(![301,302,303,307,308].includes(response.status))break;
       const next=allowed(response.headers.get("location")||"",u.href);
       await response.body?.cancel();
-      if(!next||i===3)return result(null,"The store redirected to an unsupported page. Paste an image URL manually.","redirect");
+      if(!next||i===3)return result(null,"The store redirected to a non-public or unsupported URL. Paste an image URL manually.","redirect");
       u=next;
     }
     if(!response.ok){await response.body?.cancel();return result(null,"The retailer returned HTTP "+response.status+". It may block automatic previews. Paste an image URL manually.","retailer_http_"+response.status);}
@@ -52,11 +55,10 @@ export async function preview(raw) {
       return productImage(node["@graph"],depth+1)||productImage(node.mainEntity,depth+1);
     }
     const metaRanks={"og:image:secure_url":95,"og:image":90,"twitter:image":80,"twitter:image:src":80,"image":70};
-    const amazon=u.hostname==="amazon.com"||u.hostname.endsWith(".amazon.com");
+    const amazon=/(^|\.)amazon\.(com|ca|co\.uk|de|fr|it|es|co\.jp|com\.au|in|nl|se|pl|com\.mx|com\.br|sg|ae|sa|com\.be|ie)$/.test(u.hostname);
     const rewriter=new HTMLRewriter()
       .on("meta",{element(e){
-        const k=(e.getAttribute("property")||e.getAttribute("name")||e.getAttribute("itemprop")||"").toLowerCase();
-        if(metaRanks[k])choose(e.getAttribute("content"),metaRanks[k],k);
+        for(const attr of ["property","name","itemprop"]){const k=(e.getAttribute(attr)||"").toLowerCase();if(Object.hasOwn(metaRanks,k))choose(e.getAttribute("content"),metaRanks[k],k); }
       }})
       .on("link[rel='image_src']",{element(e){choose(e.getAttribute("href"),65,"image_src")}})
       .on('script[type="application/ld+json"]',{element(){ld=""},text(t){
@@ -69,12 +71,13 @@ export async function preview(raw) {
           choose(e.getAttribute("data-old-hires"),100,"Amazon product image");
           choose(e.getAttribute("src"),97,"Amazon product image");
         }else if(itemprop==="image")choose(e.getAttribute("data-src")||e.getAttribute("src"),72,"Product image");
+        else if(/(?:^|[\s_-])(?:product[-_ ]?(?:main[-_ ]?)?image|main[-_ ]?product[-_ ]?image|product[-_ ]?hero)(?:$|[\s_-])/i.test(id+" "+(e.getAttribute("class")||"")))choose(e.getAttribute("data-src")||e.getAttribute("src"),50,"Product image element");
       }});
     const reader=rewriter.transform(response).body.getReader();let bytes=0;
     try{
       while(true){
         const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;
-        if((best&&rank>=90)||bytes>=786432){await reader.cancel();break}
+        if((best&&rank>=90)||bytes>=1048576){await reader.cancel();break}
       }
     }catch(err){if(!best)throw err}
     finally{reader.releaseLock()}
