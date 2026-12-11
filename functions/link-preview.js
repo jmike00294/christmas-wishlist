@@ -16,8 +16,8 @@ function allowed(raw, base) {
 function imageURL(raw, base) {
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
-    const u = new URL(raw.trim(), base);
-    return u.protocol === "https:" && !u.username && !u.password && u.href.length <= 2000 ? u.href : null;
+    const u = allowed(raw.trim(), base);
+    return u ? u.href : null;
   } catch { return null; }
 }
 export async function preview(raw) {
