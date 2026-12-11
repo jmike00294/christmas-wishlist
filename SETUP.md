@@ -13,3 +13,5 @@ Manual prices and automatic thumbnails from public HTTPS product URLs are suppor
 
 
 If a store blocks automated previews (e.g. Etsy HTTP 403), use the admin form's image upload or clipboard paste. Photos are resized to small JPEG thumbnails and saved in the existing D1 image_url column; no new table or paid storage needed. Optional browser capture instructions: browser-extension/README.md.
+
+Automatic price detection reads exact USD prices from product metadata when available. Price remains editable; foreign-currency or ambiguous price ranges are not automatically filled. Prices are captured when adding/editing, not continuously monitored. The optional browser capture extension can also read the price from the open store page.

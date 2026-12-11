@@ -8,7 +8,7 @@ const safe=x=>{try{const u=new URL(x);return u.protocol==='https:'?u.href:null}c
 const picture=x=>typeof x==='string'&&x.length<=180000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(x)?x:safe(x);
 let captured=null;
 if(admin&&location.hash.startsWith('#import=')){
- try{const x=JSON.parse(decodeURIComponent(location.hash.slice(8)));if(safe(x.product_url))captured={name:String(x.name||'').slice(0,160),product_url:safe(x.product_url),image_url:safe(x.image_url)||'',price:null}}catch{}
+ try{const x=JSON.parse(decodeURIComponent(location.hash.slice(8)));if(safe(x.product_url))captured={name:String(x.name||'').slice(0,160),product_url:safe(x.product_url),image_url:safe(x.image_url)||'',price:Number.isInteger(x.price_cents)&&x.price_cents>=0&&x.price_cents<=100000000?x.price_cents:null}}catch{}
  history.replaceState(null,'',location.pathname+location.search);
 }
 const notice=el('p','','muted');notice.setAttribute('role','status');
@@ -21,13 +21,14 @@ async function load(){items=(await api(admin?'admin/items':'items')).items;rende
 function login(){app.replaceChildren(notice);const s=el('section'),f=el('form'),p=field('Admin password','password','password');p.querySelector('input').required=true;p.querySelector('input').autocomplete='current-password';f.append(p,el('button','Sign in'));f.onsubmit=e=>{e.preventDefault();run(async()=>{key=f.elements.password.value;try{await load()}catch(e){key='';throw e}})};s.append(el('h2','Owner sign in'),f);app.append(s)}
 function select(options,value,change){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o)}s.value=value;s.onchange=()=>change(s.value);return s}
 function attachPreview(f){
- const link=f.elements.product_url,image=f.elements.image_url;
- const status=el('p','Paste a product link to find its thumbnail automatically.','muted');status.setAttribute('role','status');
+ const link=f.elements.product_url,image=f.elements.image_url,price=f.elements.price;
+ const status=el('p','Paste a product link to find its thumbnail and USD price automatically.','muted');status.setAttribute('role','status');
  const thumb=el('img');thumb.hidden=true;thumb.alt='Product thumbnail preview';thumb.className='thumbnail-preview';thumb.referrerPolicy='no-referrer';
- let timer,version=0,pending=null,attempted='',autoImage='',uploading=null;
+ let timer,version=0,pending=null,attempted='',autoImage='',autoPrice='',uploading=null;
  function draw(){const u=picture(image.value);image.type=u&&u.startsWith('data:')?'hidden':'url';thumb.hidden=!u;if(u)thumb.src=u;else thumb.removeAttribute('src')}
  thumb.onerror=()=>{thumb.hidden=true;status.textContent='Image could not be displayed. Paste or upload a product photo instead.'};
- image.addEventListener('input',()=>{version++;pending=null;autoImage='';draw()});
+ image.addEventListener('input',()=>{autoImage='';draw()});
+ price.addEventListener('input',()=>{autoPrice=''});
  async function readFile(file){
    if(!file||!/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(file.type)||file.size>15000000)throw Error('Choose a PNG, JPEG, WebP, GIF, AVIF or BMP image under 15 MB.');
    const objectURL=URL.createObjectURL(file);
@@ -51,16 +52,16 @@ function attachPreview(f){
    clearTimeout(timer);
    const u=safe(link.value.trim());
    if(!u){if(force)status.textContent='Enter a valid HTTPS product link first.';return Promise.resolve()}
-   if(!force&&image.value&&image.value!==autoImage)return Promise.resolve();
+   if(!force&&image.value&&image.value!==autoImage&&price.value!=='')return Promise.resolve();
    if(pending&&pending.url===u)return pending.promise;if(!force&&attempted===u)return Promise.resolve();
-   const seq=++version;attempted=u;status.textContent='Finding product thumbnail…';
-   const promise=(async()=>{try{const x=await api('admin/preview','POST',{product_url:u});if(seq!==version||!f.isConnected||safe(link.value)!==u)return;if(x.image_url){image.value=x.image_url;autoImage=x.image_url;draw()}status.textContent=x.image_url?x.message:'Automatic preview unavailable. Copy the product image or upload a photo below. ('+(x.reason||'no preview')+')'}catch(e){if(seq===version)status.textContent='Thumbnail lookup failed: '+e.message+'. Paste or upload an image instead.'}finally{if(pending?.seq===seq)pending=null}})();pending={url:u,seq,promise};return promise;
+   const seq=++version;attempted=u;status.textContent='Finding product thumbnail and price…';
+   const promise=(async()=>{try{const x=await api('admin/preview','POST',{product_url:u});if(seq!==version||!f.isConnected||safe(link.value)!==u)return;if(x.image_url&&(!image.value||image.value===autoImage)){image.value=x.image_url;autoImage=x.image_url;draw()}if(Number.isInteger(x.price_cents)&&x.price_cents>=0&&x.price_cents<=100000000&&(!price.value||price.value===autoPrice)){price.value=(x.price_cents/100).toFixed(2);autoPrice=price.value}status.textContent=(x.image_url||Number.isInteger(x.price_cents))?x.message+' Check the price before saving.':'Automatic preview unavailable. Copy the product image or upload a photo below. ('+(x.reason||'no preview')+')'}catch(e){if(seq===version)status.textContent='Thumbnail lookup failed: '+e.message+'. Paste or upload an image instead.'}finally{if(pending?.seq===seq)pending=null}})();pending={url:u,seq,promise};return promise;
  }
- link.addEventListener('input',()=>{version++;pending=null;clearTimeout(timer);if(autoImage&&image.value===autoImage){image.value='';autoImage='';draw()}attempted='';timer=setTimeout(()=>lookup(),650)});
+ link.addEventListener('input',()=>{version++;pending=null;clearTimeout(timer);if(autoImage&&image.value===autoImage){image.value='';autoImage='';draw()}if(autoPrice&&price.value===autoPrice){price.value='';autoPrice=''}attempted='';timer=setTimeout(()=>lookup(),650)});
  link.addEventListener('change',()=>lookup());
  const controls=el('div',undefined,'toolbar'),file=el('input');file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp';file.hidden=true;
  file.onchange=()=>{if(file.files[0])upload(file.files[0]);file.value=''};
- controls.append(button('Find thumbnail',()=>lookup(true),'secondary'),button('Upload photo',()=>file.click(),'secondary'),button('Clear image',()=>{version++;pending=null;autoImage='';attempted='';image.value='';draw();status.textContent='Image cleared.'},'secondary'));
+ controls.append(button('Find thumbnail & price',()=>lookup(true),'secondary'),button('Upload photo',()=>file.click(),'secondary'),button('Clear image',()=>{version++;pending=null;autoImage='';attempted='';image.value='';draw();status.textContent='Image cleared.'},'secondary'));
  const drop=el('div','Paste (Ctrl+V) or drop a product image here.','image-drop');drop.tabIndex=0;drop.setAttribute('role','group');drop.setAttribute('aria-label','Paste or drop a product photo');
  function fromClipboard(e){const item=Array.from(e.clipboardData?.items||[]).find(x=>x.kind==='file'&&x.type.startsWith('image/'));if(item){e.preventDefault();upload(item.getAsFile())}}
  f.addEventListener('paste',fromClipboard);

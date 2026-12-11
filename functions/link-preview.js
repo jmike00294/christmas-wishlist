@@ -1,3 +1,4 @@
+import { metadataPrice, structuredPrice } from "../browser-extension/price.js";
 // Authenticated preview only. Global fetch uses public Internet routing (see wrangler.toml).
 // Reject IP literals, local names, credentials, unusual ports and self-host requests.
 function allowed(raw, base) {
@@ -22,7 +23,7 @@ function imageURL(raw, base) {
 }
 export async function preview(raw) {
   let u = allowed(raw);
-  const result=(image_url,message,reason,source)=>({image_url,message,reason,source});
+  const result=(image_url,message,reason,source,price_cents=null)=>({image_url,message,reason,source,price_cents});
   if(!u)return result(null,"Enter a public HTTPS product link. Local or private addresses are not supported.","unsupported");
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
   let stage="fetch";
@@ -41,7 +42,7 @@ export async function preview(raw) {
       await response.body?.cancel();return result(null,"The retailer did not return an HTML product page.","not_html");
     }
     stage="parse";
-    let best=null,rank=0,source="",ld="",ldTotal=0,structuredImage=null;
+    let best=null,rank=0,source="",ld="",ldTotal=0,structuredImage=null,priceMeta=Object.create(null),structuredPrices=[];
     function choose(raw,score,kind){
       const v=imageURL(raw,u.href);
       if(v&&score>rank){best=v;rank=score;source=kind;}
@@ -58,12 +59,12 @@ export async function preview(raw) {
     const amazon=/(^|\.)amazon\.(com|ca|co\.uk|de|fr|it|es|co\.jp|com\.au|in|nl|se|pl|com\.mx|com\.br|sg|ae|sa|com\.be|ie)$/.test(u.hostname);
     const rewriter=new HTMLRewriter()
       .on("meta",{element(e){
-        for(const attr of ["property","name","itemprop"]){const k=(e.getAttribute(attr)||"").toLowerCase();if(Object.hasOwn(metaRanks,k))choose(e.getAttribute("content"),metaRanks[k],k); }
+        for(const attr of ["property","name","itemprop"]){const k=(e.getAttribute(attr)||"").toLowerCase();if(Object.hasOwn(metaRanks,k))choose(e.getAttribute("content"),metaRanks[k],k);if(["product:price:amount","product:price:currency","og:price:amount","og:price:currency","price","pricecurrency"].includes(k)&&!Object.hasOwn(priceMeta,k))priceMeta[k]=e.getAttribute("content"); }
       }})
       .on("link[rel='image_src']",{element(e){choose(e.getAttribute("href"),65,"image_src")}})
       .on('script[type="application/ld+json"]',{element(){ld=""},text(t){
         if(ld.length<80000&&ldTotal<120000)ld+=t.text;
-        if(t.lastInTextNode&&ld){ldTotal+=ld.length;try{const v=productImage(JSON.parse(ld));if(v){structuredImage=v;choose(v,85,"Product JSON-LD")}}catch{}ld=""}
+        if(t.lastInTextNode&&ld){ldTotal+=ld.length;try{const parsed=JSON.parse(ld);const p=structuredPrice(parsed);if(p!==null)structuredPrices.push(p);const v=productImage(parsed);if(v){structuredImage=v;choose(v,85,"Product JSON-LD")}}catch{}ld=""}
       }})
       .on("img",{element(e){
         const id=e.getAttribute("id")||"",itemprop=e.getAttribute("itemprop")||"";
@@ -77,12 +78,13 @@ export async function preview(raw) {
     try{
       while(true){
         const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;
-        if((best&&rank>=90)||bytes>=1048576){await reader.cancel();break}
+        if(bytes>=1048576){await reader.cancel();break}
       }
-    }catch(err){if(!best)throw err}
+    }catch(err){if(!best&&metadataPrice(priceMeta)===null&&!structuredPrices.length)throw err}
     finally{reader.releaseLock()}
-    if(best)return result(best,"Thumbnail found ("+source+").","found",source);
-    return result(null,"No product image was found in the retailer's initial HTML. Paste an image URL manually.","no_metadata");
+    const price=metadataPrice(priceMeta)??(structuredPrices.length&&structuredPrices.every(p=>p===structuredPrices[0])?structuredPrices[0]:null);
+    if(best||price!==null)return result(best,[best?"Thumbnail found ("+source+").":"No thumbnail found.",price!==null?"USD price found.":"No exact USD price found."].join(" "),"found",source,price);
+    return result(null,"No product image or exact USD price was found in the retailer’s initial HTML.","no_metadata");
   }catch(err){
     const reason=abort.signal.aborted?"timeout":stage+"_failed";
     console.warn("Wishlist thumbnail lookup",reason,err?.name||"Error");
