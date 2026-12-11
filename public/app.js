@@ -24,17 +24,17 @@ function attachPreview(f){
  image.addEventListener('input',()=>{version++;pending=null;autoImage='';draw()});
  function lookup(force=false){
    clearTimeout(timer);
-   const u=safe(link.value);
-   if(!u||(!force&&image.value&&image.value!==autoImage))return Promise.resolve();
-   if(!force&&pending&&pending.url===u)return pending.promise;
+   const u=safe(link.value.trim());
+   if(!u){if(force)status.textContent='Enter a valid HTTPS product link first.';return Promise.resolve()}if(!force&&image.value&&image.value!==autoImage)return Promise.resolve();
+   if(pending&&pending.url===u)return pending.promise;
    if(!force&&attempted===u)return Promise.resolve();
    const seq=++version;attempted=u;status.textContent='Finding product thumbnail…';
    const promise=(async()=>{try{
      const x=await api('admin/preview','POST',{product_url:u});
      if(seq!==version||!f.isConnected||safe(link.value)!==u)return;
      if(x.image_url){image.value=x.image_url;autoImage=x.image_url;draw()}
-     status.textContent=x.message;
-   }catch(e){if(seq===version)status.textContent='Automatic thumbnail unavailable. Paste an image URL manually.'}
+     status.textContent=x.message+(x.reason&&x.reason!=='found'?' ['+x.reason+']':'');
+   }catch(e){if(seq===version)status.textContent='Thumbnail lookup failed: '+e.message}
    finally{if(pending?.seq===seq)pending=null}})();
    pending={url:u,seq,promise};return promise;
  }
