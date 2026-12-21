@@ -12,6 +12,9 @@ The existing Worker is configured by wrangler.toml, using public/ for static ass
 
 The homepage creates new lists without showing a public directory of people. Each list has a private edit link and a separate family link. The edit credential and family-view credential are stored only as SHA-256 hashes in D1; the newly generated links are shown once at creation, so the owner must save them. The existing `/admin/` route and `/#FAMILY_KEY` links continue to operate on the original list and do not include new people's lists.
 
+## Worker Previews
+`wrangler.toml` binds `DB` under `[previews]` to the separate `christmas-wishlist-preview` D1 database. The production `[[d1_databases]]` binding remains unchanged. Initialize the empty preview database by running the contents of `schema.sql` in its D1 console once; do not run the existing-database migration there. Preview secrets are not inherited from production, and no production keys should be copied into preview settings.
+
 Manual prices and automatic thumbnails from public HTTPS product URLs are supported. The authenticated preview checks published metadata and product image elements; retailer blocks, dynamically rendered pages, or image hotlink protection may prevent a preview. In that case, right-click the product image in your browser, copy its image address, and paste it into the thumbnail field. No paid preview service is used. Free tiers are subject to limits. A successful code commit does not prove that the live deployment or database is operational.
 
 
