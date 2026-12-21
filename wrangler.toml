@@ -15,5 +15,12 @@ binding = "DB"
 database_name = "christmas-wishlist"
 database_id = "74803620-1b06-4a8c-b625-b73968c49502"
 
+[previews]
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "christmas-wishlist-preview"
+database_id = "a493d952-b71a-4ee9-8726-2695df3e5581"
+
 [triggers]
 crons = ["*/5 * * * *"]
