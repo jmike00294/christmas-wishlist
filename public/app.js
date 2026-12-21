@@ -126,7 +126,13 @@ function categoryCard(category,entries,open){
     }else link.append(fallback);
     const name=el('span',gift.name,'quick-name');
     name.title=gift.name;
-    link.append(name,el('span',url?'↗':''));
+    const details=el('span',undefined,'quick-details');
+    const price=gift.price==null?'Price not listed':new Intl.NumberFormat('en-US',{
+      style:'currency',currency:'USD'
+    }).format(gift.price/100)+' each';
+    const quantity=admin?'Qty: '+gift.quantity:gift.remaining+' of '+gift.quantity+' left';
+    details.append(name,el('span',price+' · '+quantity,'quick-meta'));
+    link.append(details,el('span',url?'↗':''));
     row.append(link);
     if(!admin&&gift.purchased)row.className='quick-bought';
     list.append(row);
