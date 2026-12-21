@@ -137,10 +137,66 @@ function privacyField(g){
   row.append(label,info,tip);
   return row;
 }
+function addListTabs(){
+  const mine=[...app.children].filter(node=>node!==notice);
+  const nav=el('nav',undefined,'toolbar');
+  nav.setAttribute('aria-label','Wish lists');
+  const own=button('My wishlist',()=>{msg('');show(false)});
+  const friends=button('Friends Wish Lists',()=>run(async()=>{
+    const data=await api('admin/friends');
+    show(true);
+    display(data);
+  }));
+  nav.append(own,friends);
+  function show(active){
+    for(const tab of [own,friends]){
+      const selected=active===(tab===friends);
+      tab.className=selected?'':'secondary';
+      tab.setAttribute('aria-pressed',String(selected));
+    }
+    app.replaceChildren(nav,notice,...(active?[]:mine));
+  }
+  function display({friends}){
+    app.replaceChildren(nav,notice,el('h1','Friends Wish Lists'));
+    const panel=el('details'),form=el('form');
+    panel.append(el('summary','+ Add friend'),form);
+    form.append(field("Friend’s wish list URL",'url'),field('Nickname (optional)','nickname'),el('button','Save wish list'));
+    form.elements.url.inputMode='url';
+    form.elements.url.placeholder=location.origin+'/#…';
+    form.elements.nickname.maxLength=60;
+    panel.ontoggle=()=>{if(panel.open)form.elements.url.focus()};
+    form.onsubmit=e=>{
+      e.preventDefault();
+      run(async()=>{
+        display(await api('admin/friends','POST',Object.fromEntries(new FormData(form))));
+        msg('Wish list saved.');
+      });
+    };
+    app.append(panel);
+    if(!friends.length)app.append(el('p','Ask a friend to copy their share link, then add it here.','muted'));
+    const grid=el('div',undefined,'grid');
+    friends.forEach(({nickname,share},index)=>{
+      const card=el('article',undefined,'gift');
+      const name=nickname||'Wish list '+(index+1);
+      const link=el('a','Open wish list ↗','button secondary');
+      link.href='/#'+share;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      card.append(el('h3',name),link,button('Remove',()=>{
+        if(confirm('Remove '+name+' from your saved lists?'))run(async()=>{
+          display(await api('admin/friends','DELETE',{share}));
+          msg('Wish list removed.');
+        });
+      },'danger'));
+      grid.append(card);
+    });
+    app.append(grid);
+  }
+  show(false);
+}
 function render(){
   app.className='dashboard';
   app.replaceChildren(notice,el('h1',admin?'My wishlist':'Shared wishlist'));
   const grid=el('div',undefined,'grid');if(admin){const toolbar=el('div',undefined,'toolbar');toolbar.append(button('Copy share link',()=>run(async()=>{const x=await api('admin/share');const u=location.origin+'/#'+x.key;try{await navigator.clipboard.writeText(u);msg('Share link copied.')}catch{prompt('Copy your share link:',u)}})),button('Sign out',()=>{key='';items=[];editing=null;login()},'secondary'));app.append(toolbar);const s=el('details'),f=el('form'),g=items.find(x=>x.id===editing)||{};s.open=Boolean(editing||!items.length);
-s.append(el('summary',editing?'Edit item':'+ Add item'));f.append(field('Item name','name','text',g.name),field('Product link (HTTPS)','product_url','url',g.product_url),field('Price in dollars (optional)','price','number',g.price==null?'':(g.price/100).toFixed(2)),field('Thumbnail image URL (optional)','image_url','url',g.image_url));const finishPreview=attachPreview(f);f.elements.name.required=true;f.elements.product_url.required=true;f.elements.price.min='0';f.elements.price.step='.01';const pl=el('label','Priority'),p=select([['Normal','Normal'],['Really want this','Really want this'],['Nice to have','Nice to have']],g.priority||'Normal',()=>{});p.name='priority';pl.append(p);f.append(pl,field('Notes, size or color (optional)','notes','text',g.notes),privacyField(g));f.append(el('button',editing?'Save changes':'Add item'));if(editing)f.append(button('Cancel',()=>{editing=null;render()},'secondary'));f.onsubmit=e=>{e.preventDefault();run(async()=>{await finishPreview();const d=Object.fromEntries(new FormData(f));d.price=d.price===''?null:Math.round(Number(d.price)*100);d.is_private=f.elements.is_private.checked;d.id=editing;await api('admin/items',editing?'PUT':'POST',d);editing=null;await load();msg('Item saved!')})};s.append(f);app.append(s,el('h2','Saved items ('+items.length+')'));for(const g of items){const c=card(g),t=el('div',undefined,'toolbar');t.append(button('Edit',()=>{editing=g.id;render();window.scrollTo(0,0)},'secondary'),button('Delete',()=>{if(confirm('Delete this item and any purchase record?'))run(async()=>{await api('admin/items','DELETE',{id:g.id});editing=null;await load();msg('Item deleted.')})},'danger'));c.append(t);grid.append(c)}}else{const n=items.filter(g=>g.purchased).length;app.append(el('p',items.length+(items.length===1?' item · ':' items · ')+n+' purchased · '+(items.length-n)+' available'));const t=el('div',undefined,'toolbar');const fs=select([['all','All items'],['available','Available'],['purchased','Purchased']],filter,v=>{filter=v;render()});fs.setAttribute('aria-label','Filter items');const ss=select([['new','Newest'],['low','Price: low to high'],['high','Price: high to low'],['priority','Priority']],sort,v=>{sort=v;render()});ss.setAttribute('aria-label','Sort items');t.append(fs,ss,button('Refresh',()=>run(load),'secondary'));app.append(t);let shown=items.filter(g=>filter==='all'||(filter==='purchased'?g.purchased:!g.purchased));if(sort==='low'||sort==='high')shown.sort((a,b)=>a.price==null?(b.price==null?0:1):b.price==null?-1:sort==='low'?a.price-b.price:b.price-a.price);if(sort==='priority'){const rank={'Really want this':0,Normal:1,'Nice to have':2};shown.sort((a,b)=>rank[a.priority]-rank[b.priority])}for(const g of shown){const c=card(g);if(g.purchased){c.append(el('p','✓ Purchased'+(g.buyer_name?' by '+g.buyer_name:' (anonymous)'),'status claimed'));if(receipt(g.id))c.append(button('Undo my purchase',()=>run(async()=>{await api('undo','POST',{id:g.id,receipt:receipt(g.id)});try{localStorage.removeItem('gift-receipt:'+g.id)}catch{}await load();msg('Purchase undone.')}),'secondary'))}else{c.append(el('p','Available','status'));const f=el('form');f.append(field('Your name (optional)','name'),el('button','Mark as purchased'));f.elements.name.maxLength=80;f.onsubmit=e=>{e.preventDefault();if(confirm('Mark this item as purchased?'))run(async()=>{let x;try{x=await api('claim','POST',{id:g.id,name:f.elements.name.value})}catch(e){await load();throw e}let saved=true;try{localStorage.setItem('gift-receipt:'+g.id,x.receipt)}catch{saved=false}await load();msg(saved?'Purchase marked. Thank you!':'Purchase marked. Undo may not work because browser storage is unavailable.')})};c.append(f)}grid.append(c)}}if(!grid.children.length)grid.append(el('p',admin?'Add your first item!':'No items to show.','muted'));app.append(grid)}
+s.append(el('summary',editing?'Edit item':'+ Add item'));f.append(field('Item name','name','text',g.name),field('Product link (HTTPS)','product_url','url',g.product_url),field('Price in dollars (optional)','price','number',g.price==null?'':(g.price/100).toFixed(2)),field('Thumbnail image URL (optional)','image_url','url',g.image_url));const finishPreview=attachPreview(f);f.elements.name.required=true;f.elements.product_url.required=true;f.elements.price.min='0';f.elements.price.step='.01';const pl=el('label','Priority'),p=select([['Normal','Normal'],['Really want this','Really want this'],['Nice to have','Nice to have']],g.priority||'Normal',()=>{});p.name='priority';pl.append(p);f.append(pl,field('Notes, size or color (optional)','notes','text',g.notes),privacyField(g));f.append(el('button',editing?'Save changes':'Add item'));if(editing)f.append(button('Cancel',()=>{editing=null;render()},'secondary'));f.onsubmit=e=>{e.preventDefault();run(async()=>{await finishPreview();const d=Object.fromEntries(new FormData(f));d.price=d.price===''?null:Math.round(Number(d.price)*100);d.is_private=f.elements.is_private.checked;d.id=editing;await api('admin/items',editing?'PUT':'POST',d);editing=null;await load();msg('Item saved!')})};s.append(f);app.append(s,el('h2','Saved items ('+items.length+')'));for(const g of items){const c=card(g),t=el('div',undefined,'toolbar');t.append(button('Edit',()=>{editing=g.id;render();window.scrollTo(0,0)},'secondary'),button('Delete',()=>{if(confirm('Delete this item and any purchase record?'))run(async()=>{await api('admin/items','DELETE',{id:g.id});editing=null;await load();msg('Item deleted.')})},'danger'));c.append(t);grid.append(c)}}else{const n=items.filter(g=>g.purchased).length;app.append(el('p',items.length+(items.length===1?' item · ':' items · ')+n+' purchased · '+(items.length-n)+' available'));const t=el('div',undefined,'toolbar');const fs=select([['all','All items'],['available','Available'],['purchased','Purchased']],filter,v=>{filter=v;render()});fs.setAttribute('aria-label','Filter items');const ss=select([['new','Newest'],['low','Price: low to high'],['high','Price: high to low'],['priority','Priority']],sort,v=>{sort=v;render()});ss.setAttribute('aria-label','Sort items');t.append(fs,ss,button('Refresh',()=>run(load),'secondary'));app.append(t);let shown=items.filter(g=>filter==='all'||(filter==='purchased'?g.purchased:!g.purchased));if(sort==='low'||sort==='high')shown.sort((a,b)=>a.price==null?(b.price==null?0:1):b.price==null?-1:sort==='low'?a.price-b.price:b.price-a.price);if(sort==='priority'){const rank={'Really want this':0,Normal:1,'Nice to have':2};shown.sort((a,b)=>rank[a.priority]-rank[b.priority])}for(const g of shown){const c=card(g);if(g.purchased){c.append(el('p','✓ Purchased'+(g.buyer_name?' by '+g.buyer_name:' (anonymous)'),'status claimed'));if(receipt(g.id))c.append(button('Undo my purchase',()=>run(async()=>{await api('undo','POST',{id:g.id,receipt:receipt(g.id)});try{localStorage.removeItem('gift-receipt:'+g.id)}catch{}await load();msg('Purchase undone.')}),'secondary'))}else{c.append(el('p','Available','status'));const f=el('form');f.append(field('Your name (optional)','name'),el('button','Mark as purchased'));f.elements.name.maxLength=80;f.onsubmit=e=>{e.preventDefault();if(confirm('Mark this item as purchased?'))run(async()=>{let x;try{x=await api('claim','POST',{id:g.id,name:f.elements.name.value})}catch(e){await load();throw e}let saved=true;try{localStorage.setItem('gift-receipt:'+g.id,x.receipt)}catch{saved=false}await load();msg(saved?'Purchase marked. Thank you!':'Purchase marked. Undo may not work because browser storage is unavailable.')})};c.append(f)}grid.append(c)}}if(!grid.children.length)grid.append(el('p',admin?'Add your first item!':'No items to show.','muted'));app.append(grid);if(admin)addListTabs()}
 if(admin)login();else if(!key){app.replaceChildren(el('section','Please open the complete family link shared by the wishlist owner.'))}else{app.replaceChildren(notice);run(load);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy)run(load)})}
-

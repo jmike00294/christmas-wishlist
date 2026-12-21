@@ -17,6 +17,35 @@ async function ensurePrivacy(db){
     if(!await exists())throw error;
   }
 }
+async function sharedOwner(db,key,familyKey){
+  if(await eq(key,familyKey))return "legacy";
+  if(!key)return null;
+  return (await db.prepare("SELECT owner FROM list_accounts WHERE share=? AND owner!='legacy'").bind(key).first())?.owner;
+}
+
+async function friends(db,owner,request,body,familyKey){
+  const method=request.method;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS saved_lists(
+    owner TEXT NOT NULL, share TEXT NOT NULL, nickname TEXT NOT NULL,
+    PRIMARY KEY(owner,share))`).run();
+  if(method==="POST"){
+    const invalid="Not a valid wish list";
+    let link;
+    try{link=new URL(body.url)}catch{fail(invalid)}
+    if(link.origin!==new URL(request.url).origin || link.pathname!=="/" ||
+       link.username || link.password || link.search || !link.hash)fail(invalid);
+    const key=link.hash.slice(1);
+    const target=await sharedOwner(db,key,familyKey);
+    if(!target || target===owner)fail(invalid);
+    const result=await db.prepare("INSERT OR IGNORE INTO saved_lists(owner,share,nickname) VALUES(?,?,?)")
+      .bind(owner,key,str(body.nickname,60)).run();
+    if(!result.meta.changes)fail("This wish list is already saved.",409);
+  }else if(method==="DELETE"){
+    await db.prepare("DELETE FROM saved_lists WHERE owner=? AND share=?").bind(owner,body.share).run();
+  }else if(method!=="GET")fail("Method not allowed",405);
+  const rows=await db.prepare("SELECT share,nickname FROM saved_lists WHERE owner=? ORDER BY rowid").bind(owner).all();
+  return json({friends:rows.results});
+}
 export async function onRequest({request:r,env:e,params}){
 try{
 if(!e.DB||!e.FAMILY_KEY||e.ADMIN_KEY===e.FAMILY_KEY)return json({error:"Website setup is incomplete."},503);
@@ -39,11 +68,11 @@ if(p.startsWith("admin/")){
   if(!account)return json({error:"Contact the site owner to restore access."},403);
   owner=account.owner;
   share=owner==="legacy"?e.FAMILY_KEY:account.share;
-}else if(!await eq(k,e.FAMILY_KEY)){
-  const list=await db.prepare("SELECT owner FROM list_accounts WHERE share=? AND owner!='legacy'").bind(k).first();
-  if(!list)return json({error:"Invalid access key."},401);
-  owner=list.owner;
+}else{
+  owner=await sharedOwner(db,k,e.FAMILY_KEY);
+  if(!owner)return json({error:"Invalid access key."},401);
 }
+if(p==="admin/friends"&&m==="GET")return await friends(db,owner,r,null,e.FAMILY_KEY);
 if(["admin/items","items","claim","undo"].includes(p))await ensurePrivacy(db);
 if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.is_private,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? ORDER BY g.created_at DESC").bind(owner).all()).results})}
 if(m==="GET"&&p==="admin/share")return json({key:share});
@@ -53,6 +82,7 @@ if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin no
 if(!r.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
 const raw=await r.text();if(raw.length>(p==="admin/items"?200000:16000))return json({error:"Request too large"},413);
 let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}if(!b||typeof b!=="object")fail("Invalid request");
+if(p==="admin/friends")return await friends(db,owner,r,b,e.FAMILY_KEY);
 if(p==="admin/preview"&&m==="POST")return json(await preview(b.product_url));
 const id=str(b.id,80);
 if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(owner,id,name,product_url,image_url,price,priority,notes,is_private) VALUES(?,?,?,?,?,?,?,?,?)").bind(owner,crypto.randomUUID(),...gift(b),b.is_private===true?1:0).run();return json({ok:true})}
