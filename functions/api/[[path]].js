@@ -12,6 +12,41 @@ function quantity(value){
   return value;
 }
 
+async function ensureCategories(db){
+  const exists=async()=> (await db.prepare("PRAGMA table_info(gifts)").all()).results.some(c=>c.name==="category_id");
+  if(await exists())return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS categories(
+    id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL COLLATE NOCASE,
+    UNIQUE(owner,name))`).run();
+  try{
+    await db.prepare("ALTER TABLE gifts ADD COLUMN category_id TEXT REFERENCES categories(id) ON DELETE SET NULL").run();
+  }catch(error){if(!await exists())throw error}
+}
+
+async function listCategories(db,owner,shared){
+  const visible=shared?`AND EXISTS (SELECT 1 FROM gifts g WHERE g.category_id=c.id
+    AND g.owner=c.owner AND g.is_private=0)`:"";
+  return (await db.prepare(`SELECT id,name FROM categories c WHERE owner=? ${visible} ORDER BY name`).bind(owner).all()).results;
+}
+
+async function changeCategory(db,owner,method,b){
+  const id=method==="POST"?crypto.randomUUID():str(b.id,80);
+  if(method==="DELETE"){
+    await db.batch([
+      db.prepare("UPDATE gifts SET category_id=NULL WHERE owner=? AND category_id=?").bind(owner,id),
+      db.prepare("DELETE FROM categories WHERE owner=? AND id=?").bind(owner,id)
+    ]);
+    return json({ok:true});
+  }
+  const name=str(b.name,81);
+  if(!name||name.length>80)fail("Enter a category name of 1 to 80 characters.");
+  const statement=method==="POST"
+    ?db.prepare("INSERT OR IGNORE INTO categories(id,owner,name) VALUES(?,?,?)").bind(id,owner,name)
+    :db.prepare("UPDATE OR IGNORE categories SET name=? WHERE owner=? AND id=?").bind(name,owner,id);
+  if(!(await statement.run()).meta.changes)fail("Category unavailable or name already in use.",409);
+  return json({id});
+}
+
 async function ensureQuantities(db){
   if(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='gift_purchases'").first())return;
   const exists=async()=> (await db.prepare("PRAGMA table_info(gifts)").all()).results.some(c=>c.name==="quantity");
@@ -97,12 +132,13 @@ if(p.startsWith("admin/")){
   if(!owner)return json({error:"Invalid access key."},401);
 }
 if(p==="admin/friends"&&m==="GET")return await friends(db,owner,r,null,e.FAMILY_KEY);
+if(["admin/items","items","admin/categories"].includes(p))await ensureCategories(db);
 if(["admin/items","items","claim","undo"].includes(p)){await ensurePrivacy(db);await ensureQuantities(db)}
-if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.quantity,g.is_private,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? ORDER BY g.created_at DESC").bind(owner).all()).results})}
+if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({categories:await listCategories(db,owner,false),items:(await db.prepare("SELECT g.category_id,g.quantity,g.is_private,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? ORDER BY g.created_at DESC").bind(owner).all()).results})}
 if(m==="GET"&&p==="admin/share")return json({key:share});
 if(m==="GET"&&p==="items"){
   await ensurePriceChecks(db);
-  const {results}=await db.prepare(`SELECT g.id,g.name,g.product_url,g.image_url,g.price,g.priority,
+  const {results}=await db.prepare(`SELECT g.category_id,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,
     g.notes,g.created_at,g.quantity,pc.successful_at AS price_checked_at,
     (SELECT json_group_array(json_object('name',buyer_name,'quantity',quantity))
      FROM gift_purchases WHERE item_id=g.id) AS buyers
@@ -114,7 +150,7 @@ if(m==="GET"&&p==="items"){
     item.remaining=Math.max(0,item.quantity-bought);
     item.purchased=item.remaining===0;
   }
-  return json({items:results});
+  return json({items:results,categories:await listCategories(db,owner,true)});
 }
 if(!["POST","PUT","DELETE"].includes(m))return json({error:"Not found"},404);
 if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin not allowed"},403);
@@ -123,9 +159,15 @@ const raw=await r.text();if(raw.length>(p==="admin/items"?200000:16000))return j
 let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}if(!b||typeof b!=="object")fail("Invalid request");
 if(p==="admin/friends")return await friends(db,owner,r,b,e.FAMILY_KEY);
 if(p==="admin/preview"&&m==="POST")return json(await preview(b.product_url));
+if(p==="admin/categories")return await changeCategory(db,owner,m,b);
+const category=b.category_id||null;
+if(p==="admin/items"&&category&&m!=="DELETE"){
+  const found=await db.prepare("SELECT id FROM categories WHERE owner=? AND id=?").bind(owner,category).first();
+  if(!found)fail("Choose a category from your list.");
+}
 const id=str(b.id,80);
-if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(owner,id,name,product_url,image_url,price,priority,notes,is_private,quantity) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(owner,crypto.randomUUID(),...gift(b),b.is_private===true?1:0,quantity(b.quantity===undefined?1:b.quantity)).run();return json({ok:true})}
-if(p==="admin/items"&&m==="PUT"){await db.prepare("UPDATE gifts SET quantity=COALESCE(?,quantity),name=?,product_url=?,image_url=?,price=?,priority=?,notes=?,is_private=COALESCE(?,is_private) WHERE id=? AND owner=?").bind(b.quantity===undefined?null:quantity(b.quantity),...gift(b),typeof b.is_private==='boolean'?Number(b.is_private):null,id,owner).run();return json({ok:true})}
+if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(category_id,owner,id,name,product_url,image_url,price,priority,notes,is_private,quantity) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(category,owner,crypto.randomUUID(),...gift(b),b.is_private===true?1:0,quantity(b.quantity===undefined?1:b.quantity)).run();return json({ok:true})}
+if(p==="admin/items"&&m==="PUT"){await db.prepare("UPDATE gifts SET category_id=CASE WHEN ? THEN ? ELSE category_id END,quantity=COALESCE(?,quantity),name=?,product_url=?,image_url=?,price=?,priority=?,notes=?,is_private=COALESCE(?,is_private) WHERE id=? AND owner=?").bind(Number("category_id" in b),category,b.quantity===undefined?null:quantity(b.quantity),...gift(b),typeof b.is_private==='boolean'?Number(b.is_private):null,id,owner).run();return json({ok:true})}
 if(p==="admin/items"&&m==="DELETE"){await db.batch([db.prepare("DELETE FROM purchases WHERE item_id IN (SELECT id FROM gifts WHERE id=? AND owner=?)").bind(id,owner),db.prepare("DELETE FROM claims WHERE item_id IN (SELECT id FROM gifts WHERE id=? AND owner=?)").bind(id,owner),db.prepare("DELETE FROM gifts WHERE id=? AND owner=?").bind(id,owner)]);return json({ok:true})}
 if(p==="claim"&&m==="POST"){
   const receipt=crypto.randomUUID(), count=quantity(b.quantity===undefined?1:b.quantity);
