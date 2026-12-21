@@ -82,3 +82,5 @@ header{padding:18px 0}
 details form{grid-template-columns:minmax(0,1fr);padding:0 16px 16px}
 .toolbar>*{flex:auto}
 }
+
+.gift.fulfilled{background:#eeeef3;filter:grayscale(1)} .gift.fulfilled img{opacity:.55} .gift form label+label{margin-top:12px}
