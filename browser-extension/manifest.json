@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Christmas Wishlist Capture",
-  "version": "1.1.0",
+  "name": "mywishlist Capture",
+  "version": "1.1.1",
   "description": "Capture a product title, image and available USD price from the page you open.",
   "permissions": [
     "activeTab",
@@ -9,6 +9,6 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Add to Christmas Wishlist"
+    "default_title": "Add to mywishlist"
   }
 }
