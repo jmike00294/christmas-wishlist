@@ -2,3 +2,10 @@
 .thumbnail-preview{display:block;max-width:min(220px,100%);max-height:160px;object-fit:contain;background:#f7f3ec;border:1px solid #e6dfd0;border-radius:10px;margin:8px 0 14px}
 
 .image-drop{border:2px dashed #c6cfc7;border-radius:10px;padding:16px;text-align:center;color:#68756e;margin:8px 0}.image-drop.dragging{background:#e5eee7;border-color:#174635}
+
+.privacy{display:flex;align-items:center;gap:8px;position:relative}
+.privacy label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.privacy input{width:1.1em;height:1.1em;margin:0}
+.privacy-info{cursor:help;font-size:1.25rem;padding:3px}
+.privacy-tip{display:none;position:absolute;bottom:100%;left:0;z-index:2;background:#243c32;color:white;border-radius:8px;padding:10px;max-width:min(100%,18rem)}
+.privacy-info:is(:hover,:focus)+.privacy-tip{display:block}
