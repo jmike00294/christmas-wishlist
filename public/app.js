@@ -60,7 +60,83 @@ function localReceiptCount(){
   try{return localStorage.length}catch{return 0}
 }
 function card(g){const c=el('article',undefined,'gift'),placeholder=()=>el('div','♡','placeholder'),u=picture(g.image_url);if(u){const img=el('img');img.src=u;img.alt=g.name;img.loading='lazy';img.referrerPolicy='no-referrer';img.onerror=()=>img.replaceWith(placeholder());c.append(img)}else c.append(placeholder());c.append(el('h3',g.name),el('p',g.price==null?'Price not listed':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(g.price/100),'price'));if(g.price_checked_at){const d=new Date(g.price_checked_at);if(!Number.isNaN(d.getTime()))c.append(el('p','Price checked '+d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}),'muted'))}if(admin&&g.price_check_status&&g.price_check_status!=='success')c.append(el('p',g.price_check_status==='unavailable'?'Latest automatic price check unavailable; saved price retained.':g.price_check_status==='checking'?'Automatic price check pending or interrupted; saved price retained.':'Latest check skipped; saved price retained.','muted'));if(admin)c.append(el('p','Quantity wanted: '+g.quantity,'status'));if(admin&&g.is_private)c.append(el('p','Private','status'));if(g.priority!=='Normal')c.append(el('p',g.priority,'status'));if(g.notes)c.append(el('p',g.notes));const link=safe(g.product_url);if(link){const a=el('a','View product ↗','button secondary');a.href=link;a.target='_blank';a.rel='noopener noreferrer';c.append(a)}return c}
-async function load(){items=(await api(admin?'admin/items':'items')).items;render()}
+let categories=[];
+async function load(){
+  const data=await api(admin?'admin/items':'items');
+  items=data.items;
+  categories=data.categories||[];
+  render();
+}
+
+function categoryForm(){
+  const panel=el('details'),form=el('form');
+  panel.append(el('summary','+ Create category'),form);
+  form.append(field('Category name','name'),el('button','Create category'));
+  Object.assign(form.elements.name,{required:true,maxLength:80,placeholder:'Coffee cups or 3D filament'});
+  form.onsubmit=e=>{
+    e.preventDefault();
+    run(async()=>{
+      const {id}=await api('admin/categories','POST',{name:form.elements.name.value});
+      editing=null;
+      await load();
+      startItem(id);
+      msg('Category created. Add your first item below.');
+    });
+  };
+  return panel;
+}
+
+function startItem(id){
+  if(editing){editing=null;render()}
+  const form=app.querySelector('.item-editor form');
+  form.elements.category_id.value=id;
+  form.parentElement.open=true;
+  form.elements.name.focus();
+}
+
+function groupedCards(){
+  const groups=new Map();
+  function add(g,card){
+    const key=g.category_id||'';
+    if(!groups.has(key))groups.set(key,el('div',undefined,'grid'));
+    groups.get(key).append(card);
+  }
+  function display(){
+    for(const category of categories){
+      const grid=groups.get(category.id);
+      if(!grid&&!admin)continue;
+      const section=el('section',undefined,'category-group');
+      const header=el('div',undefined,'toolbar');
+      header.append(el('h2',category.name+' ('+(grid?.children.length||0)+')'));
+      if(admin){
+        header.append(button('+ Add item',()=>startItem(category.id)),
+          button('Rename',()=>{
+            const name=prompt('Category name',category.name);
+            if(name!==null)run(async()=>{
+              await api('admin/categories','PUT',{id:category.id,name});
+              await load();
+            });
+          },'secondary'),
+          button('Remove category',()=>{
+            if(confirm('Remove this category? Its items will move to Uncategorized.'))run(async()=>{
+              await api('admin/categories','DELETE',{id:category.id});
+              await load();
+            });
+          },'danger'));
+      }
+      section.append(header,grid||el('p','Add an item here or choose this category when editing a saved item.','muted'));
+      app.append(section);
+    }
+    if(groups.has('')){
+      if(categories.length)app.append(el('h2','Uncategorized'));
+      app.append(groups.get(''));
+    }else if(!groups.size&&(!admin||!categories.length)){
+      app.append(el('p',admin?'Add your first item!':'No items to show.','muted'));
+    }
+  }
+  return {add,display};
+}
+
 async function identity(action,body){
   const {apiKey}=await api('config');
   if(!apiKey)throw Error('Email sign-in has not been configured yet.');
@@ -245,6 +321,15 @@ function addListTabs(){
 function render(){
   app.className='dashboard';
   app.replaceChildren(notice,el('h1',admin?'My wishlist':'Shared wishlist'));
-  const grid=el('div',undefined,'grid');if(admin){const toolbar=el('div',undefined,'toolbar');toolbar.append(button('Copy share link',()=>run(async()=>{const x=await api('admin/share');const u=location.origin+'/#'+x.key;try{await navigator.clipboard.writeText(u);msg('Share link copied.')}catch{prompt('Copy your share link:',u)}})),button('Sign out',()=>{key='';items=[];editing=null;login()},'secondary'));app.append(toolbar);const s=el('details'),f=el('form'),g=items.find(x=>x.id===editing)||{};s.open=Boolean(editing||!items.length);
-s.append(el('summary',editing?'Edit item':'+ Add item'));f.append(field('Item name','name','text',g.name),field('Product link (HTTPS)','product_url','url',g.product_url),field('Price in dollars (optional)','price','number',g.price==null?'':(g.price/100).toFixed(2)),quantityField('Quantity wanted',g.quantity??1),field('Thumbnail image URL (optional)','image_url','url',g.image_url));const finishPreview=attachPreview(f);f.elements.name.required=true;f.elements.product_url.required=true;f.elements.price.min='0';f.elements.price.step='.01';const pl=el('label','Priority'),p=select([['Normal','Normal'],['Really want this','Really want this'],['Nice to have','Nice to have']],g.priority||'Normal',()=>{});p.name='priority';pl.append(p);f.append(pl,field('Notes, size or color (optional)','notes','text',g.notes),privacyField(g));f.append(el('button',editing?'Save changes':'Add item'));if(editing)f.append(button('Cancel',()=>{editing=null;render()},'secondary'));f.onsubmit=e=>{e.preventDefault();run(async()=>{await finishPreview();const d=Object.fromEntries(new FormData(f));d.quantity=Number(d.quantity);d.price=d.price===''?null:Math.round(Number(d.price)*100);d.is_private=f.elements.is_private.checked;d.id=editing;await api('admin/items',editing?'PUT':'POST',d);editing=null;await load();msg('Item saved!')})};s.append(f);app.append(s,el('h2','Saved items ('+items.length+')'));for(const g of items){const c=card(g),t=el('div',undefined,'toolbar');t.append(button('Edit',()=>{editing=g.id;render();window.scrollTo(0,0)},'secondary'),button('Delete',()=>{if(confirm('Delete this item and any purchase record?'))run(async()=>{await api('admin/items','DELETE',{id:g.id});editing=null;await load();msg('Item deleted.')})},'danger'));c.append(t);grid.append(c)}}else{const n=items.filter(g=>g.purchased).length;app.append(el('p',items.length+(items.length===1?' item · ':' items · ')+n+' fully purchased · '+(items.length-n)+' available'));const t=el('div',undefined,'toolbar');const fs=select([['all','All items'],['available','Available'],['purchased','Purchased']],filter,v=>{filter=v;render()});fs.setAttribute('aria-label','Filter items');const ss=select([['new','Newest'],['low','Price: low to high'],['high','Price: high to low'],['priority','Priority']],sort,v=>{sort=v;render()});ss.setAttribute('aria-label','Sort items');t.append(fs,ss,button('Refresh',()=>run(load),'secondary'));app.append(t);let shown=items.filter(g=>filter==='all'||(filter==='purchased'?g.purchased:!g.purchased));if(sort==='low'||sort==='high')shown.sort((a,b)=>a.price==null?(b.price==null?0:1):b.price==null?-1:sort==='low'?a.price-b.price:b.price-a.price);if(sort==='priority'){const rank={'Really want this':0,Normal:1,'Nice to have':2};shown.sort((a,b)=>rank[a.priority]-rank[b.priority])}for(const g of shown){const c=card(g);purchaseControls(c,g);grid.append(c)}}if(!grid.children.length)grid.append(el('p',admin?'Add your first item!':'No items to show.','muted'));app.append(grid);if(admin)addListTabs()}
+  const groups=groupedCards();if(admin){const toolbar=el('div',undefined,'toolbar');toolbar.append(button('Copy share link',()=>run(async()=>{const x=await api('admin/share');const u=location.origin+'/#'+x.key;try{await navigator.clipboard.writeText(u);msg('Share link copied.')}catch{prompt('Copy your share link:',u)}})),button('Sign out',()=>{key='';items=[];editing=null;login()},'secondary'));app.append(toolbar);const s=el('details'),f=el('form'),g=items.find(x=>x.id===editing)||{};s.className='item-editor';
+  s.open=Boolean(editing||(!items.length&&!categories.length));
+  app.append(categoryForm());
+  const label=el('label','Category');
+  const picker=select([['','Uncategorized'],...categories.map(c=>[c.id,c.name])],g.category_id||'',()=>{});
+  picker.name='category_id';
+  label.append(picker);
+  f.append(label);
+s.append(el('summary',editing?'Edit item':'+ Add item'));f.append(field('Item name','name','text',g.name),field('Product link (HTTPS)','product_url','url',g.product_url),field('Price in dollars (optional)','price','number',g.price==null?'':(g.price/100).toFixed(2)),quantityField('Quantity wanted',g.quantity??1),field('Thumbnail image URL (optional)','image_url','url',g.image_url));const finishPreview=attachPreview(f);f.elements.name.required=true;f.elements.product_url.required=true;f.elements.price.min='0';f.elements.price.step='.01';const pl=el('label','Priority'),p=select([['Normal','Normal'],['Really want this','Really want this'],['Nice to have','Nice to have']],g.priority||'Normal',()=>{});p.name='priority';pl.append(p);f.append(pl,field('Notes, size or color (optional)','notes','text',g.notes),privacyField(g));f.append(el('button',editing?'Save changes':'Add item'));const another=el('button','Save and add another','secondary');
+if(!editing)f.append(another);
+if(editing)f.append(button('Cancel',()=>{editing=null;render()},'secondary'));f.onsubmit=e=>{e.preventDefault();run(async()=>{await finishPreview();const d=Object.fromEntries(new FormData(f));d.quantity=Number(d.quantity);d.price=d.price===''?null:Math.round(Number(d.price)*100);d.is_private=f.elements.is_private.checked;d.id=editing;await api('admin/items',editing?'PUT':'POST',d);editing=null;await load();if(e.submitter===another)startItem(d.category_id);msg('Item saved!')})};s.append(f);app.append(s,el('h2','Saved items ('+items.length+')'));for(const g of items){const c=card(g),t=el('div',undefined,'toolbar');t.append(button('Edit',()=>{editing=g.id;render();window.scrollTo(0,0)},'secondary'),button('Delete',()=>{if(confirm('Delete this item and any purchase record?'))run(async()=>{await api('admin/items','DELETE',{id:g.id});editing=null;await load();msg('Item deleted.')})},'danger'));c.append(t);groups.add(g,c)}}else{const n=items.filter(g=>g.purchased).length;app.append(el('p',items.length+(items.length===1?' item · ':' items · ')+n+' fully purchased · '+(items.length-n)+' available'));const t=el('div',undefined,'toolbar');const fs=select([['all','All items'],['available','Available'],['purchased','Purchased']],filter,v=>{filter=v;render()});fs.setAttribute('aria-label','Filter items');const ss=select([['new','Newest'],['low','Price: low to high'],['high','Price: high to low'],['priority','Priority']],sort,v=>{sort=v;render()});ss.setAttribute('aria-label','Sort items');t.append(fs,ss,button('Refresh',()=>run(load),'secondary'));app.append(t);let shown=items.filter(g=>filter==='all'||(filter==='purchased'?g.purchased:!g.purchased));if(sort==='low'||sort==='high')shown.sort((a,b)=>a.price==null?(b.price==null?0:1):b.price==null?-1:sort==='low'?a.price-b.price:b.price-a.price);if(sort==='priority'){const rank={'Really want this':0,Normal:1,'Nice to have':2};shown.sort((a,b)=>rank[a.priority]-rank[b.priority])}for(const g of shown){const c=card(g);purchaseControls(c,g);groups.add(g,c)}}groups.display();if(admin)addListTabs()}
 if(admin)login();else if(!key){app.replaceChildren(el('section','Please open the complete family link shared by the wishlist owner.'))}else{app.replaceChildren(notice);run(load);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy)run(load)})}
