@@ -101,3 +101,6 @@ a.quick-link:hover .quick-name{text-decoration:underline}
 .quick-bought .quick-name{text-decoration:line-through}
 .category-header{grid-column:1/-1}
 .category-header h2{overflow-wrap:anywhere;margin:0 auto 0 0}
+
+.quick-details{flex:1;min-width:0;display:grid;gap:3px;grid-template-columns:minmax(0,1fr)}
+.quick-meta{font-size:13px;color:#595769;line-height:1.4}
