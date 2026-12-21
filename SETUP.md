@@ -1,20 +1,6 @@
-# Christmas Wishlist — existing Cloudflare Worker
-
-The existing Worker is configured by wrangler.toml, using public/ for static assets, worker.js for API requests, and DB for the existing D1 database. GitHub stores code, not gifts or secret keys. Stay on the free plan; no paid domain is required.
-
-1. In Cloudflare Workers & Pages > christmas-wishlist > Settings > Build, verify the linked GitHub repository is jmike00294/christmas-wishlist, branch main, root repository directory, deploy command npx wrangler deploy, no build command required. Deploy the latest commit.
-2. In Storage & databases > D1 > christmas-wishlist > Console, execute the statements in schema.sql if not already initialized. They are safe to rerun.
-3. In the Worker's production Variables and Secrets, set ADMIN_KEY and FAMILY_KEY to distinct, strong random URL-safe strings (at least 32 characters; use letters, numbers, hyphens and underscores). Do not commit or share these keys in chat. The configuration uses keep_vars to preserve dashboard variables; verify both keys remain present after deployment.
-4. Open https://christmas-wishlist.janspam002.workers.dev/api/admin/items without credentials. Expected JSON: {"error":"Invalid access key."} with HTTP 401. "Website setup is incomplete." means a binding or key is missing or the keys are equal.
-5. Open https://christmas-wishlist.janspam002.workers.dev/admin/ and sign in with ADMIN_KEY. Add a dummy gift, copy the family link, and open in a private window. Test claim, duplicate claim prevention, undo and deletion. The owner page intentionally hides purchase status.
-6. The family link grants anyone holding it access to the list and purchaser names. Keep it private. Claims are self-reported. Only the browser with the receipt can undo a claim; a lost receipt requires removal in D1. Rotate FAMILY_KEY if leaked.
-
-Manual prices and automatic thumbnails from public HTTPS product URLs are supported. The authenticated preview checks published metadata and product image elements; retailer blocks, dynamically rendered pages, or image hotlink protection may prevent a preview. In that case, right-click the product image in your browser, copy its image address, and paste it into the thumbnail field. No paid preview service is used. Free tiers are subject to limits. A successful code commit does not prove that the live deployment or database is operational.
-
-
-If a store blocks automated previews (e.g. Etsy HTTP 403), use the admin form's image upload or clipboard paste. Photos are resized to small JPEG thumbnails and saved in the existing D1 image_url column; no new table or paid storage needed. Optional browser capture instructions: browser-extension/README.md.
-
-Automatic price detection reads exact USD prices from product metadata when available. Price remains editable; foreign-currency or ambiguous price ranges are not automatically filled. Prices are captured when adding/editing and automatically rechecked daily where retailers expose an exact USD price. The optional browser capture extension can also read the price from the open store page.
-
-## Daily price refresh
-The free Worker cron runs every five minutes (UTC) and checks one gift not yet attempted that UTC day, up to 288 attempts per day. It creates the price_checks table automatically without altering existing gifts. If a retailer refuses a request, the price is ambiguous, or the Worker exceeds its free CPU limit, the saved price is retained. The admin shows attempt status and both pages show the last successful check. No claim information is used to select gifts. Price changes are estimates of the published product price, not shipping, tax, or checkout guarantees; manual edits may be replaced by future successful checks. Etsy/Amazon blocking still applies to unattended checks. The optional browser extension remains the manual fallback. Verify the trigger and executions under Workers & Pages > christmas-wishlist > Settings/Triggers and Observability. No paid plan is needed for the intended workload, but CPU limits may interrupt checks.
+# Email accounts on Cloudflare Workers
+Before deploying this branch:
+1. In Firebase create a dedicated project and web app. Enable Email/Password authentication, require 8+ characters and enable email enumeration protection. Use Firebase's default hosted verification and reset handlers. The web API key is public. Allow Identity Toolkit requests from the Worker and browser.
+2. Keep DB and FAMILY_KEY unchanged. Set Worker variables FIREBASE_API_KEY (web API key) and LEGACY_OWNER_EMAIL (Jan's exact login email) BEFORE first login. ADMIN_KEY is retired. The first verified login binds the original list permanently to that Firebase UID. Keep this project and account.
+3. Back up D1. For a fresh DB run schema.sql first. Run accounts.sql ONCE on the existing DB immediately before deploying worker.js and public/ together. Pause writes during rollout. Do not roll back to unscoped code after new accounts add gifts.
+4. Test / and /admin/, verification, reset, sign out and two separate accounts. Check the original /#family-key link and a new family link privately. Anyone holding a family link can see claims. Sign-in is in memory only and expires after about an hour. Reload to sign in again.
