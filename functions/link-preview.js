@@ -1,4 +1,4 @@
-import { metadataPrice, structuredPrice } from "../browser-extension/price.js";
+import { metadataPrice, structuredPrice } from "./price.js";
 // Authenticated preview only. Global fetch uses public Internet routing (see wrangler.toml).
 // Reject IP literals, local names, credentials, unusual ports and self-host requests.
 function allowed(raw, base) {

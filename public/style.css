@@ -38,7 +38,6 @@ button:disabled{opacity:.6;cursor:wait}
 .dashboard{padding:28px 0 72px}
 .dashboard>p{margin:12px 0}
 .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0}
-.dashboard>.toolbar a{margin-left:auto}
 details,article{background:white;border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 4px 16px #24184406;min-width:0}
 details{margin:24px 0 36px;padding:0}
 summary{cursor:pointer;padding:18px 22px;color:var(--violet);font-weight:700;list-style:none}
@@ -80,7 +79,6 @@ header{padding:18px 0}
 .auth{width:auto;margin:28px 7%}
 .auth h2{font-size:28px}
 .dashboard{padding-top:10px}
-.dashboard>.toolbar a{margin-left:0}
 details form{grid-template-columns:minmax(0,1fr);padding:0 16px 16px}
 .toolbar>*{flex:auto}
 }
