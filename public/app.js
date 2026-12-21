@@ -1,5 +1,5 @@
 'use strict';
-const app=document.querySelector('#app'),admin=document.body.dataset.admin==='true';
+const app=document.querySelector('#app'),admin=document.body.dataset.admin==='true'||!location.hash.slice(1);
 let key=admin?'':location.hash.slice(1),items=[],editing=null,filter='all',sort='new',busy=false;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
 const button=(text,fn,cls='')=>{const b=el('button',text,cls);b.type='button';b.onclick=fn;return b};
@@ -13,12 +13,66 @@ if(admin&&location.hash.startsWith('#import=')){
 }
 const notice=el('p','','muted');notice.setAttribute('role','status');
 function msg(t,error=false){notice.textContent=t;notice.className=error?'error':'muted'}
-async function api(path,method='GET',data){const r=await fetch('/api/'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})});let x;try{x=await r.json()}catch{throw Error('The wishlist API is unavailable (HTTP '+r.status+'). Check the Worker deployment and API routing.')}if(!r.ok)throw Error(x.error||'Request failed');return x}
+async function api(path,method='GET',data){const r=await fetch('/api/'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(data===undefined?{}:{body:JSON.stringify(data)})});let x;try{x=await r.json()}catch{throw Error('The wishlist API is unavailable (HTTP '+r.status+'). Check the Worker deployment and API routing.')}if(admin&&r.status===401&&key){key='';items=[];editing=null;login()}if(!r.ok)throw Error(x.error||'Request failed');return x}
 async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);msg('');try{await fn()}catch(e){msg(e.message,true)}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
 function receipt(id){try{return localStorage.getItem('gift-receipt:'+id)}catch{return null}}
 function card(g){const c=el('article',undefined,'gift'),placeholder=()=>el('div','🎁','placeholder'),u=picture(g.image_url);if(u){const img=el('img');img.src=u;img.alt=g.name;img.loading='lazy';img.referrerPolicy='no-referrer';img.onerror=()=>img.replaceWith(placeholder());c.append(img)}else c.append(placeholder());c.append(el('h3',g.name),el('p',g.price==null?'Price not listed':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(g.price/100),'price'));if(g.price_checked_at){const d=new Date(g.price_checked_at);if(!Number.isNaN(d.getTime()))c.append(el('p','Price checked '+d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}),'muted'))}if(admin&&g.price_check_status&&g.price_check_status!=='success')c.append(el('p',g.price_check_status==='unavailable'?'Latest automatic price check unavailable; saved price retained.':g.price_check_status==='checking'?'Automatic price check pending or interrupted; saved price retained.':'Latest check skipped; saved price retained.','muted'));if(g.priority!=='Normal')c.append(el('p',g.priority,'status'));if(g.notes)c.append(el('p',g.notes));const link=safe(g.product_url);if(link){const a=el('a','View product ↗','button secondary');a.href=link;a.target='_blank';a.rel='noopener noreferrer';c.append(a)}return c}
 async function load(){items=(await api(admin?'admin/items':'items')).items;render()}
-function login(){app.replaceChildren(notice);const s=el('section'),f=el('form'),p=field('Admin password','password','password');p.querySelector('input').required=true;p.querySelector('input').autocomplete='current-password';f.append(p,el('button','Sign in'));f.onsubmit=e=>{e.preventDefault();run(async()=>{key=f.elements.password.value;try{await load()}catch(e){key='';throw e}})};s.append(el('h2','Owner sign in'),f);app.append(s)}
+async function identity(action,body){
+  const {apiKey}=await api('config');
+  if(!apiKey)throw Error('Email sign-in has not been configured yet.');
+  const response=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:'+action+'?key='+encodeURIComponent(apiKey),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  });
+  const result=await response.json();
+  if(!response.ok){
+    if(body.requestType==='PASSWORD_RESET'&&result.error?.message==='EMAIL_NOT_FOUND')return;
+    if(response.status===429||result.error?.message?.startsWith('TOO_MANY'))throw Error('Too many attempts. Please try later.');
+    throw Error(action==='signInWithPassword'?'Check your email and password and try again.':action==='signUp'?'Could not create your list. Try signing in or resetting your password.':'Could not complete the request. Please try again later.');
+  }
+  return result;
+}
+function login(mode='signin',address=''){
+  msg('');
+  const create=mode==='create',reset=mode==='reset';
+  const panel=el('section'),form=el('form');
+  panel.style.cssText='max-width:420px;margin:2rem auto;padding:clamp(18px,5vw,36px)';
+  form.style.cssText='display:grid;gap:16px;grid-template-columns:1fr';
+  const email=field('Email address','email','email',address);
+  Object.assign(email.lastChild,{required:true,autocomplete:'email'});
+  form.append(email);
+  if(!reset){
+    const pass=field(create?'Password (at least 8 characters)':'Password','password','password');
+    Object.assign(pass.lastChild,{required:true,autocomplete:create?'new-password':'current-password',minLength:create?8:1});
+    form.append(pass);
+  }
+  form.append(el('button',reset?'Send reset link':create?'Create my list':'Open my list'));
+  const change=next=>()=>login(next,form.elements.email.value);
+  if(mode==='signin')form.append(button('Forgot password?',change('reset'),'secondary'),button('Create a new list',change('create'),'secondary'));
+  else form.append(button('Back to sign in',change('signin'),'secondary'));
+  panel.append(el('h2',reset?'Reset your password':create?'Create a new list':'Sign in'),notice,form);
+  app.replaceChildren(panel);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    run(async()=>{
+      const email=form.elements.email.value.trim();
+      if(reset){
+        await identity('sendOobCode',{requestType:'PASSWORD_RESET',email});
+        login('signin',email);
+        return msg('If an account exists, check your email for a reset link.');
+      }
+      const {idToken}=await identity(create?'signUp':'signInWithPassword',{email,password:form.elements.password.value,returnSecureToken:true});
+      const user=(await identity('lookup',{idToken})).users[0];
+      if(!user.emailVerified){
+        login('signin',email);
+        await identity('sendOobCode',{requestType:'VERIFY_EMAIL',idToken});
+        return msg('Check your inbox to verify your email, then sign in. Signing in again resends the link.');
+      }
+      key=idToken;
+      try{await load()}catch(error){key='';throw error}
+    });
+  };
+}
 function select(options,value,change){const s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=v;s.append(o)}s.value=value;s.onchange=()=>change(s.value);return s}
 function attachPreview(f){
  const link=f.elements.product_url,image=f.elements.image_url,price=f.elements.price;

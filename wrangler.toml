@@ -17,3 +17,9 @@ database_id = "74803620-1b06-4a8c-b625-b73968c49502"
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "christmas-wishlist-accounts-preview"
+database_id = "b3a3eacc-5f0b-47b1-94b8-1011830953e6"
