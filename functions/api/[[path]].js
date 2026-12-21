@@ -7,6 +7,30 @@ const str=(x,max)=>typeof x==="string"?x.trim().slice(0,max):"";
 function url(x,optional=false){if(optional&&!x)return null;try{const u=new URL(x);if(u.protocol==="https:"&&u.href.length<=2000)return u.href}catch{}fail("Please use an HTTPS product or image link.");}
 function imageValue(x){if(!x)return null;if(typeof x==="string"&&x.length<=180000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(x))return x;return url(x,true)}
 function gift(b){const name=str(b.name,160);if(!name)fail("Item name is required.");const price=b.price==null||b.price===""?null:Number(b.price);if(price!==null&&(!Number.isInteger(price)||price<0||price>100000000))fail("Invalid price.");return [name,url(b.product_url),imageValue(b.image_url),price,["Normal","Really want this","Nice to have"].includes(b.priority)?b.priority:"Normal",str(b.notes,1000)]}
+function quantity(value){
+  if(!Number.isSafeInteger(value)||value<1||value>9999)fail("Enter a whole quantity from 1 to 9999.");
+  return value;
+}
+
+async function ensureQuantities(db){
+  if(await db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='gift_purchases'").first())return;
+  const exists=async()=> (await db.prepare("PRAGMA table_info(gifts)").all()).results.some(c=>c.name==="quantity");
+  if(!await exists()){
+    try{await db.prepare("ALTER TABLE gifts ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1").run()}
+    catch(error){if(!await exists())throw error}
+  }
+  // Preserve existing single-unit claims and their undo receipts.
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS purchases(
+      receipt TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+      buyer_name TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 9999),
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare("CREATE INDEX IF NOT EXISTS purchases_by_item ON purchases(item_id)"),
+    db.prepare(`CREATE VIEW IF NOT EXISTS gift_purchases AS
+      SELECT item_id,buyer_name,1 AS quantity,created_at FROM claims
+      UNION ALL SELECT item_id,buyer_name,quantity,created_at FROM purchases`)
+  ]);
+}
 async function ensurePrivacy(db){
   const exists=async()=> (await db.prepare("PRAGMA table_info(gifts)").all()).results.some(column=>column.name==="is_private");
   if(await exists())return;
@@ -73,10 +97,25 @@ if(p.startsWith("admin/")){
   if(!owner)return json({error:"Invalid access key."},401);
 }
 if(p==="admin/friends"&&m==="GET")return await friends(db,owner,r,null,e.FAMILY_KEY);
-if(["admin/items","items","claim","undo"].includes(p))await ensurePrivacy(db);
-if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.is_private,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? ORDER BY g.created_at DESC").bind(owner).all()).results})}
+if(["admin/items","items","claim","undo"].includes(p)){await ensurePrivacy(db);await ensureQuantities(db)}
+if(m==="GET"&&p==="admin/items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.quantity,g.is_private,g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at,pc.successful_at AS price_checked_at,pc.attempted_at AS price_attempted_at,pc.status AS price_check_status FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? ORDER BY g.created_at DESC").bind(owner).all()).results})}
 if(m==="GET"&&p==="admin/share")return json({key:share});
-if(m==="GET"&&p==="items"){await ensurePriceChecks(db);return json({items:(await db.prepare("SELECT g.id,g.name,g.product_url,g.image_url,g.price,g.priority,g.notes,g.created_at, c.item_id IS NOT NULL AS purchased,c.buyer_name,pc.successful_at AS price_checked_at FROM gifts g LEFT JOIN claims c ON c.item_id=g.id LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url WHERE g.owner=? AND g.is_private=0 ORDER BY g.created_at DESC").bind(owner).all()).results})}
+if(m==="GET"&&p==="items"){
+  await ensurePriceChecks(db);
+  const {results}=await db.prepare(`SELECT g.id,g.name,g.product_url,g.image_url,g.price,g.priority,
+    g.notes,g.created_at,g.quantity,pc.successful_at AS price_checked_at,
+    (SELECT json_group_array(json_object('name',buyer_name,'quantity',quantity))
+     FROM gift_purchases WHERE item_id=g.id) AS buyers
+    FROM gifts g LEFT JOIN price_checks pc ON pc.gift_id=g.id AND pc.product_url=g.product_url
+    WHERE g.owner=? AND g.is_private=0 ORDER BY g.created_at DESC`).bind(owner).all();
+  for(const item of results){
+    item.buyers=JSON.parse(item.buyers);
+    const bought=item.buyers.reduce((sum,b)=>sum+b.quantity,0);
+    item.remaining=Math.max(0,item.quantity-bought);
+    item.purchased=item.remaining===0;
+  }
+  return json({items:results});
+}
 if(!["POST","PUT","DELETE"].includes(m))return json({error:"Not found"},404);
 if(r.headers.get("Origin")!==new URL(r.url).origin)return json({error:"Origin not allowed"},403);
 if(!r.headers.get("Content-Type")?.startsWith("application/json"))return json({error:"JSON required"},415);
@@ -85,11 +124,26 @@ let b;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON"},400)}if(!b|
 if(p==="admin/friends")return await friends(db,owner,r,b,e.FAMILY_KEY);
 if(p==="admin/preview"&&m==="POST")return json(await preview(b.product_url));
 const id=str(b.id,80);
-if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(owner,id,name,product_url,image_url,price,priority,notes,is_private) VALUES(?,?,?,?,?,?,?,?,?)").bind(owner,crypto.randomUUID(),...gift(b),b.is_private===true?1:0).run();return json({ok:true})}
-if(p==="admin/items"&&m==="PUT"){await db.prepare("UPDATE gifts SET name=?,product_url=?,image_url=?,price=?,priority=?,notes=?,is_private=COALESCE(?,is_private) WHERE id=? AND owner=?").bind(...gift(b),typeof b.is_private==='boolean'?Number(b.is_private):null,id,owner).run();return json({ok:true})}
-if(p==="admin/items"&&m==="DELETE"){await db.batch([db.prepare("DELETE FROM claims WHERE item_id IN (SELECT id FROM gifts WHERE id=? AND owner=?)").bind(id,owner),db.prepare("DELETE FROM gifts WHERE id=? AND owner=?").bind(id,owner)]);return json({ok:true})}
-if(p==="claim"&&m==="POST"){const receipt=crypto.randomUUID();const result=await db.prepare("INSERT INTO claims(item_id,buyer_name,receipt) SELECT id,?,? FROM gifts WHERE id=? AND owner=? AND is_private=0 ON CONFLICT(item_id) DO NOTHING").bind(str(b.name,80),receipt,id,owner).run();if(!result.meta.changes)return json({error:"This gift is already claimed or unavailable."},409);return json({receipt})}
-if(p==="undo"&&m==="POST"){const result=await db.prepare("DELETE FROM claims WHERE item_id=? AND receipt=? AND item_id IN (SELECT id FROM gifts WHERE owner=? AND is_private=0)").bind(id,str(b.receipt,80),owner).run();if(!result.meta.changes)return json({error:"Only the original purchaser can undo this claim."},403);return json({ok:true})}
+if(p==="admin/items"&&m==="POST"){await db.prepare("INSERT INTO gifts(owner,id,name,product_url,image_url,price,priority,notes,is_private,quantity) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(owner,crypto.randomUUID(),...gift(b),b.is_private===true?1:0,quantity(b.quantity===undefined?1:b.quantity)).run();return json({ok:true})}
+if(p==="admin/items"&&m==="PUT"){await db.prepare("UPDATE gifts SET quantity=COALESCE(?,quantity),name=?,product_url=?,image_url=?,price=?,priority=?,notes=?,is_private=COALESCE(?,is_private) WHERE id=? AND owner=?").bind(b.quantity===undefined?null:quantity(b.quantity),...gift(b),typeof b.is_private==='boolean'?Number(b.is_private):null,id,owner).run();return json({ok:true})}
+if(p==="admin/items"&&m==="DELETE"){await db.batch([db.prepare("DELETE FROM purchases WHERE item_id IN (SELECT id FROM gifts WHERE id=? AND owner=?)").bind(id,owner),db.prepare("DELETE FROM claims WHERE item_id IN (SELECT id FROM gifts WHERE id=? AND owner=?)").bind(id,owner),db.prepare("DELETE FROM gifts WHERE id=? AND owner=?").bind(id,owner)]);return json({ok:true})}
+if(p==="claim"&&m==="POST"){
+  const receipt=crypto.randomUUID(), count=quantity(b.quantity===undefined?1:b.quantity);
+  // Check capacity within the write so concurrent buyers cannot take the same units.
+  const result=await db.prepare(`INSERT INTO purchases(item_id,buyer_name,receipt,quantity)
+    SELECT g.id,?,?,? FROM gifts g WHERE g.id=? AND g.owner=? AND g.is_private=0
+    AND ? + (SELECT COALESCE(SUM(quantity),0) FROM gift_purchases WHERE item_id=g.id)<=g.quantity`)
+    .bind(str(b.name,80),receipt,count,id,owner,count).run();
+  if(!result.meta.changes)fail("That quantity is no longer available. Check the remaining amount.",409);
+  return json({receipt});
+}
+if(p==="undo"&&m==="POST"){
+  const results=await db.batch(["claims","purchases"].map(table=>db.prepare(
+    `DELETE FROM ${table} WHERE item_id=? AND receipt=? AND item_id IN
+    (SELECT id FROM gifts WHERE owner=? AND is_private=0)`).bind(id,str(b.receipt,80),owner)));
+  if(!results.some(r=>r.meta.changes))fail("Only the original purchaser can undo this claim.",403);
+  return json({ok:true});
+}
 return json({error:"Not found"},404)
 }catch(err){return json({error:err.status?err.message:"Something went wrong. Please try again."},err.status||500)}
 }
