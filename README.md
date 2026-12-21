@@ -1,3 +1,3 @@
-# Christmas Wishlist
+# mywishlist
 
-A free, private-by-link family gift wishlist. Setup instructions are in `SETUP.md`.
+Save items from any store, keep personal picks private, and share your wishlist by link. Setup instructions are in `SETUP.md`.
