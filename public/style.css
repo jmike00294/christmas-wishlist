@@ -2,3 +2,4 @@
 .thumbnail-preview{display:block;max-width:min(220px,100%);max-height:160px;object-fit:contain;background:#f7f3ec;border:1px solid #e6dfd0;border-radius:10px;margin:8px 0 14px}
 
 .image-drop{border:2px dashed #c6cfc7;border-radius:10px;padding:16px;text-align:center;color:#68756e;margin:8px 0}.image-drop.dragging{background:#e5eee7;border-color:#174635}
+.secret-link{border-top:1px solid #e6dfd0;padding-top:12px;margin-top:12px;overflow-wrap:anywhere}.secret-link a{font-weight:700}
