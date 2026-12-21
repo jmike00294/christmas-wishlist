@@ -84,3 +84,9 @@ details form{grid-template-columns:minmax(0,1fr);padding:0 16px 16px}
 }
 
 .gift.fulfilled{background:#eeeef3;filter:grayscale(1)} .gift.fulfilled img{opacity:.55} .gift form label+label{margin-top:12px}
+.category-group{margin:28px 0 36px;border-top:1px solid var(--line)}
+.category-group h2{margin:0 auto 0 0;overflow-wrap:anywhere}
+.category-group .toolbar{margin:20px 0 12px}
+.category-group .gift .toolbar{margin:0}
+.category-group+.category-group{margin-top:0}
+.item-editor select{max-width:100%}
