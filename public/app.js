@@ -78,6 +78,7 @@ function categoryForm(){
     run(async()=>{
       const {id}=await api('admin/categories','POST',{name:form.elements.name.value});
       editing=null;
+      openCategory=id;
       await load();
       startItem(id);
       msg('Category created. Add your first item below.');
@@ -94,20 +95,85 @@ function startItem(id){
   form.elements.name.focus();
 }
 
+let openCategory=null;
+const previewLimit=5;
+
+function categoryCard(category,entries,open){
+  const tile=el('article',undefined,'category-card');
+  tile.onclick=e=>{if(!e.target.closest('a,button')&&!busy)open()};
+  const title=button(category.name,open,'category-title');
+  title.setAttribute('aria-label','Open category: '+category.name);
+  tile.append(el('span','Category · '+entries.length+(entries.length===1?' item':' items'),'muted'),title);
+  const list=el('ul',undefined,'quick-list');
+  for(const {gift} of entries.slice(0,previewLimit)){
+    const row=el('li'),url=safe(gift.product_url);
+    const link=el(url?'a':'span',undefined,'quick-link');
+    if(url){
+      link.href=url;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+    }
+    const fallback=el('span','♡','quick-thumb');
+    const src=picture(gift.image_url);
+    if(src){
+      const img=el('img',undefined,'quick-thumb');
+      img.alt='';
+      img.loading='lazy';
+      img.referrerPolicy='no-referrer';
+      img.onerror=()=>img.replaceWith(fallback);
+      img.src=src;
+      link.append(img);
+    }else link.append(fallback);
+    const name=el('span',gift.name,'quick-name');
+    name.title=gift.name;
+    link.append(name,el('span',url?'↗':''));
+    row.append(link);
+    if(!admin&&gift.purchased)row.className='quick-bought';
+    list.append(row);
+  }
+  tile.append(list);
+  if(!entries.length)tile.append(el('p','Open this category to add items.','muted'));
+  const label=entries.length>previewLimit?'Show more ('+(entries.length-previewLimit)+')':'View category';
+  tile.append(button(label,open,'secondary'));
+  return tile;
+}
+
 function groupedCards(){
-  const groups=new Map();
-  function add(g,card){
-    const key=g.category_id||'';
-    if(!groups.has(key))groups.set(key,el('div',undefined,'grid'));
-    groups.get(key).append(card);
+  const groups=new Map(),grid=el('div',undefined,'grid');
+  function add(gift,card){
+    const key=gift.category_id||'';
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push({gift,card});
   }
   function display(){
-    for(const category of categories){
-      const grid=groups.get(category.id);
-      if(!grid&&!admin)continue;
-      const section=el('section',undefined,'category-group');
-      const header=el('div',undefined,'toolbar');
-      header.append(el('h2',category.name+' ('+(grid?.children.length||0)+')'));
+    const visible=categories.filter(c=>admin||groups.has(c.id));
+    function draw(focus=false){
+      grid.replaceChildren();
+      const category=visible.find(c=>c.id===openCategory);
+      if(!category){
+        openCategory=null;
+        for(const c of visible){
+          const tile=categoryCard(c,groups.get(c.id)||[],()=>{
+            openCategory=c.id;
+            draw(true);
+          });
+          grid.append(tile);
+        }
+        for(const entry of groups.get('')||[])grid.append(entry.card);
+        if(!grid.children.length)grid.append(el('p',admin?'Add your first item!':'No items to show.','muted'));
+        return;
+      }
+      const entries=groups.get(category.id)||[];
+      const header=el('div',undefined,'toolbar category-header');
+      const back=button('← All items',()=>drawBack(),'secondary');
+      function drawBack(){
+        // Return focus to the card that opened this group.
+        const id=openCategory;
+        openCategory=null;
+        draw();
+        grid.children[visible.findIndex(c=>c.id===id)].querySelector('.category-title').focus();
+      }
+      header.append(back,el('h2',category.name+' ('+entries.length+')'));
       if(admin){
         header.append(button('+ Add item',()=>startItem(category.id)),
           button('Rename',()=>{
@@ -124,15 +190,13 @@ function groupedCards(){
             });
           },'danger'));
       }
-      section.append(header,grid||el('p','Add an item here or choose this category when editing a saved item.','muted'));
-      app.append(section);
+      grid.append(header);
+      for(const entry of entries)grid.append(entry.card);
+      if(!entries.length)grid.append(el('p','Add your first item to this category.','muted'));
+      if(focus)back.focus();
     }
-    if(groups.has('')){
-      if(categories.length)app.append(el('h2','Uncategorized'));
-      app.append(groups.get(''));
-    }else if(!groups.size&&(!admin||!categories.length)){
-      app.append(el('p',admin?'Add your first item!':'No items to show.','muted'));
-    }
+    app.append(grid);
+    draw();
   }
   return {add,display};
 }
@@ -152,6 +216,7 @@ async function identity(action,body){
   return result;
 }
 function login(mode='signin',address=''){
+  openCategory=null;
   msg('');
   const create=mode==='create',reset=mode==='reset';
   const panel=el('section'),form=el('form');
